@@ -75,8 +75,9 @@ def objective(trial):
 
 
 def save_optimization_history(study, path):
-    numbers = [t.number for t in study.trials]
-    values = [t.value for t in study.trials]
+    completed_trials = study.get_trials(deepcopy=False, states=[optuna.trial.TrialState.COMPLETE])
+    numbers = [t.number for t in completed_trials]
+    values = [t.value for t in completed_trials]
     best_so_far = [max(values[: i + 1]) for i in range(len(values))]
 
     fig, ax = plt.subplots(figsize=(8, 5))
