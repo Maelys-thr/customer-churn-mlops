@@ -20,7 +20,9 @@ customer-churn-mlops/
 │   ├── config.py                           # paramètres communs (chemins, découpage, serveur MLflow, nb de trials)
 │   ├── preprocessing.py                    # chargement, nettoyage, encodage, normalisation, découpage
 │   ├── evaluate.py                         # métriques et graphiques communs (ROC, matrice de confusion)
-│   └── optimize_random_forest.py           # étudiante A: Optuna + MLflow pour le Random Forest
+│   ├── optimize_random_forest.py           # étudiante A: Optuna + MLflow pour le Random Forest
+│   ├── optimize_logistic_regression.py     # étudiante B: Optuna + MLflow pour la Logistic Regression
+│   └── analyze_logistic_regression.py      # étudiante B: analyse de l'étude LR à partir des runs MLflow
 ├── requirements.txt
 └── README.md
 ```
@@ -98,6 +100,52 @@ python src/optimize_random_forest.py
 L'échantillonneur Optuna (`TPESampler`) et le Random Forest utilisent `random_state = 42`: l'étude est reproductible.
 
 > Remarque technique: MLflow 3 sauvegarde les modèles scikit-learn au format sécurisé `skops`. Le type interne des arbres (`sklearn.tree._tree.Tree`) doit donc être déclaré explicitement comme sûr (`skops_trusted_types`) lors du `log_model`.
+
+### Étudiante B: Logistic Regression
+
+Espace de recherche:
+
+| Hyperparamètre | Valeurs |
+|---|---|
+| `C` | réel dans [0,001, 100], échelle logarithmique |
+| `solver` | `liblinear`, `lbfgs` |
+| `penalty` | `l2` (fixe) |
+| `class_weight` | `None`, `balanced` |
+| `max_iter` | 1000 (fixe) |
+
+`C` est tiré sur une échelle logarithmique car l'intervalle couvre cinq ordres de grandeur: un tirage uniforme placerait presque tous les essais au-dessus de 1.
+
+Lancement (second terminal, serveur MLflow démarré):
+
+```bash
+conda activate mlflow-env
+python src/optimize_logistic_regression.py
+```
+
+Le `TPESampler` et la Logistic Regression utilisent `random_state = 42`: l'étude est reproductible.
+
+Résultat de l'étude (30 trials, F1-score sur la validation):
+
+| Trial | `C` | `solver` | `class_weight` | Accuracy | Precision | Recall | F1-score | ROC-AUC |
+|---|---|---|---|---|---|---|---|---|
+| **trial_10** (meilleur) | 0,1027 | `lbfgs` | `balanced` | 0,7495 | 0,5184 | 0,7914 | **0,6265** | 0,8360 |
+
+- `trial_13` (`lbfgs`, C = 0,0912) et `trial_28` (`liblinear`, C = 0,0749) obtiennent exactement le même F1-score; Optuna retient le premier atteint, `trial_10`;
+- `class_weight = balanced` est décisif: F1-score moyen de 0,62 contre 0,55 à 0,59 sans pondération, car la pondération compense le déséquilibre des classes (26,5 % de churn) et fait nettement monter le rappel;
+- au-delà de C ≈ 0,01, le F1-score varie très peu: le modèle est peu sensible à la régularisation sur ce jeu de données.
+
+Analyse de l'étude (serveur MLflow démarré, après l'optimisation):
+
+```bash
+python src/analyze_logistic_regression.py
+```
+
+Le script relit les runs de la dernière étude `study_LogisticRegression` avec `mlflow.search_runs`, affiche le top 5 des trials et le F1-score moyen par `class_weight` et `solver`, puis ajoute au run parent, dans le dossier `analysis/`: le tableau de tous les trials (`trials_logistic_regression.csv`), le F1-score en fonction de `C` (`f1_vs_C.png`) et les cinq métriques des meilleurs trials (`top_trials_metrics.png`).
+
+> Remarques techniques (scikit-learn 1.10):
+> - le paramètre `penalty` de `LogisticRegression` a été retiré: la pénalité L2 est appliquée par défaut. `penalty = "l2"` est donc seulement enregistré dans MLflow pour tracer l'espace de recherche de l'énoncé, sans être passé au modèle;
+> - le paramètre `C` est déprécié au profit de `alpha`, son inverse (`alpha = 1 / C`). Le modèle reçoit `alpha = 1 / C`, ce qui donne exactement le même modèle; `C` reste l'hyperparamètre optimisé et enregistré, comme demandé;
+> - le solveur `liblinear` est déprécié (`FutureWarning`) mais toujours fonctionnel: il est conservé car il fait partie de l'espace de recherche imposé, et l'avertissement est filtré.
 
 ## Travail collaboratif (Git)
 
