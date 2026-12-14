@@ -221,3 +221,14 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- MLflow (serveur local : base de suivi et artéfacts, non versionnés) ---
+mlruns/
+mlartifacts/
+mlflow.db
+
+# --- Données brutes (CSV Kaggle à télécharger, voir README) ---
+data/*.csv
+
+# --- macOS ---
+.DS_Store
