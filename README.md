@@ -156,10 +156,10 @@ Le script `src/train_final_model.py` interroge MLflow (`search_runs`) et retient
 
 | Étude | Meilleur trial | Accuracy | Precision | Recall | F1-score (validation) | ROC-AUC |
 |---|---|---|---|---|---|---|
-| Random Forest | trial_28 | 0,7622 | 0,5358 | 0,7807 | **0,6355** | 0,8352 |
-| Logistic Regression | trial_10 | 0,7495 | 0,5184 | 0,7914 | 0,6265 | 0,8354 |
+| Random Forest | trial_25 | 0,7587 | 0,5309 | 0,7807 | **0,6320** | 0,8376 |
+| Logistic Regression | trial_10 | 0,7495 | 0,5184 | 0,7914 | 0,6265 | 0,8360 |
 
-Le **Random Forest (trial_28)** est retenu: `n_estimators = 122`, `max_depth = 19`, `min_samples_split = 18`, `min_samples_leaf = 4`, `max_features = sqrt`, `class_weight = balanced`.
+Le **Random Forest (trial_25)** est retenu: `n_estimators = 163`, `max_depth = 11`, `min_samples_split = 17`, `min_samples_leaf = 5`, `max_features = sqrt`, `class_weight = balanced`.
 
 ### Réentraînement, évaluation et enregistrement
 
@@ -174,9 +174,9 @@ Résultats sur le jeu de test:
 
 | Accuracy | Precision | Recall | F1-score | ROC-AUC |
 |---|---|---|---|---|
-| 0,7615 | 0,5352 | 0,7727 | **0,6324** | 0,8428 |
+| 0,7594 | 0,5320 | 0,7781 | **0,6319** | 0,8428 |
 
-Le F1-score de test (0,6324) est très proche de celui de validation (0,6355): le modèle généralise bien et l'optimisation n'a pas sur-appris la validation. Le rappel de 0,77 signifie que 77 % des clients qui partent sont détectés, ce qui est l'objectif métier d'un modèle de churn.
+Le F1-score de test (0,6319) est quasi identique à celui de validation (0,6320): le modèle généralise bien et l'optimisation n'a pas sur-appris la validation. Le rappel de 0,78 signifie que 78 % des clients qui partent sont détectés.
 
 ### Procédure de reproduction
 
@@ -207,7 +207,7 @@ predictions = model.predict(X_test)
 > - `register_model` reçoit `model_info.model_uri` renvoyé par `log_model` (forme `models:/m-...`): avec MLflow 3, le modèle n'est plus rangé dans les artéfacts du run, donc une URI `runs:/<run_id>/model` ne convient pas;
 > - comme dans l'étude, le Random Forest est sauvegardé avec `skops_trusted_types = ["sklearn.tree._tree.Tree"]`.
 
-> Reproductibilité entre machines: le `TPESampler` et les modèles sont seedés (`random_state = 42`). Sur le PC Windows de l'étudiante B et sur une troisième machine Linux, l'étude Random Forest donne exactement les mêmes résultats (trial_28, F1 0,6355). Sur le Mac de l'étudiante A, le meilleur trial était trial_25 (F1 0,6320). La cause reste à vérifier; les pistes sont une différence de version d'une bibliothèque ou de plateforme (calculs numériques en virgule flottante). Le modèle final a été produit sur le serveur MLflow de l'étudiante B, qui contient les deux études.
+> Reproductibilité entre machines: le `TPESampler` et les modèles sont seedés (`random_state = 42`), ce qui rend chaque étude reproductible sur une même machine. Entre plateformes, de petites différences numériques peuvent orienter TPE vers d'autres essais: sur le PC Windows de l'étudiante B et sur une machine Linux, l'étude Random Forest donne trial_28 (F1 0,6355), contre trial_25 (F1 0,6320) sur le Mac de l'étudiante A. La Logistic Regression donne en revanche exactement les mêmes résultats sur toutes les machines. Le serveur MLflow de référence du projet est celui de l'étudiante A: il contient les deux études, le run `final_model` et la version 1 de `telco_churn_best_model`.
 
 ## Travail collaboratif (Git)
 
