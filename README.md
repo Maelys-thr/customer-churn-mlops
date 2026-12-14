@@ -1,2 +1,107 @@
 # customer-churn-mlops
-Customer Churn Prediction (Telco) - Optuna + MLflow - TP MLOps
+
+Prédiction du churn client (jeu de données **Telco Customer Churn**) avec optimisation des hyperparamètres par **Optuna** et suivi des expériences avec **MLflow**, en travail collaboratif sur **GitHub**.
+
+Projet réalisé dans le cadre du TP MLOps du cours *Gestion de projet IA* (ESME, Ingé3).
+
+| Rôle | Étudiante | Modèle | Branche |
+|---|---|---|---|
+| Étudiante A | Maëlys Bouazza | Random Forest | `feat/optuna-random-forest` |
+| Étudiante B | Marie-Noëlle Anton-Geoffry | Logistic Regression | `feat/optuna-logistic-regression` |
+
+## Structure du dépôt
+
+```
+customer-churn-mlops/
+├── data/                                   # CSV Kaggle (non versionné, voir « Données »)
+├── notebooks/
+│   └── 01_exploratory_data_analysis.ipynb  # analyse exploratoire et justification du prétraitement
+├── src/
+│   ├── config.py                           # paramètres communs (chemins, découpage, serveur MLflow, nb de trials)
+│   ├── preprocessing.py                    # chargement, nettoyage, encodage, normalisation, découpage
+│   ├── evaluate.py                         # métriques et graphiques communs (ROC, matrice de confusion)
+│   └── optimize_random_forest.py           # étudiante A: Optuna + MLflow pour le Random Forest
+├── requirements.txt
+└── README.md
+```
+
+## Installation de l'environnement
+
+```bash
+conda create -n mlflow-env python=3.12 -y
+conda activate mlflow-env
+pip install -r requirements.txt
+```
+
+Versions utilisées: Python 3.12, mlflow 3.18.1, optuna 5.1.0, scikit-learn 1.10.0, pandas 3.1.2, numpy 2.5.5, matplotlib 3.11.2.
+
+## Données
+
+Le CSV n'est pas versionné (bonne pratique: Git n'est pas fait pour stocker des données).
+
+1. Télécharger le jeu de données sur Kaggle: <https://www.kaggle.com/datasets/blastchar/telco-customer-churn>
+2. Placer le fichier `WA_Fn-UseC_-Telco-Customer-Churn.csv` dans le dossier `data/`.
+
+## Configuration du serveur MLflow
+
+Depuis la **racine du dépôt**, dans un premier terminal (à laisser ouvert):
+
+```bash
+conda activate mlflow-env
+mlflow ui
+```
+
+- interface: <http://127.0.0.1:5000>;
+- MLflow crée à la racine `mlflow.db` (suivi des runs et Model Registry, base SQLite) et `mlartifacts/` (modèles, graphiques); ces deux éléments sont exclus de Git (`.gitignore`);
+- les scripts s'y connectent avec `mlflow.set_tracking_uri("http://127.0.0.1:5000")` et enregistrent tous leurs runs dans l'expérimentation commune `Telco_Customer_Churn_Optuna`.
+
+## Prétraitement commun (identique pour A et B)
+
+Détails et justification dans le notebook `notebooks/01_exploratory_data_analysis.ipynb`.
+
+- suppression de `customerID` (identifiant sans valeur prédictive);
+- `TotalCharges` converti en numérique: les 11 valeurs vides correspondent aux 11 clients avec `tenure = 0`, jamais facturés, et sont remplacées par 0;
+- cible encodée: `No` → 0, `Yes` → 1 (classe positive = client qui part, 26,5 % des clients);
+- 16 variables catégorielles encodées en one-hot (`OneHotEncoder`, une seule colonne pour les variables binaires);
+- 3 variables numériques (`tenure`, `MonthlyCharges`, `TotalCharges`) normalisées avec `StandardScaler`;
+- encodage et normalisation intégrés au `Pipeline` du modèle: ajustés sur le train uniquement, donc sans fuite d'information;
+- découpage stratifié **60 % train / 20 % validation / 20 % test** avec `random_state = 42`: la validation sert à l'optimisation Optuna, le test est réservé à l'évaluation finale du meilleur modèle.
+
+## Optimisation et suivi des expériences
+
+Chaque étudiante lance une étude Optuna de **30 trials** qui **maximise le F1-score** sur l'ensemble de validation (métrique principale, adaptée au déséquilibre des classes).
+
+Organisation dans MLflow (runs imbriqués):
+- un **parent run** par étude (`study_RandomForest`, `study_LogisticRegression`): paramètres de l'étude, meilleurs hyperparamètres, `best_f1_score`, `best_child_run_id`, graphique d'évolution du F1-score au fil des trials (`optuna/optimization_history.png`);
+- un **child run** par trial (`trial_0` à `trial_29`): hyperparamètres testés, métriques de validation (`accuracy`, `precision`, `recall`, `f1_score`, `roc_auc`), modèle (`Pipeline` prétraitement + classifieur) et artéfacts `plots/roc_curve.png` et `plots/confusion_matrix.png`.
+
+### Étudiante A: Random Forest
+
+Espace de recherche:
+
+| Hyperparamètre | Valeurs |
+|---|---|
+| `n_estimators` | entier dans [50, 300] |
+| `max_depth` | entier dans [3, 20] |
+| `min_samples_split` | entier dans [2, 20] |
+| `min_samples_leaf` | entier dans [1, 10] |
+| `max_features` | `sqrt`, `log2` |
+| `class_weight` | `None`, `balanced` |
+
+Lancement (second terminal, serveur MLflow démarré):
+
+```bash
+conda activate mlflow-env
+python src/optimize_random_forest.py
+```
+
+L'échantillonneur Optuna (`TPESampler`) et le Random Forest utilisent `random_state = 42`: l'étude est reproductible.
+
+> Remarque technique: MLflow 3 sauvegarde les modèles scikit-learn au format sécurisé `skops`. Le type interne des arbres (`sklearn.tree._tree.Tree`) doit donc être déclaré explicitement comme sûr (`skops_trusted_types`) lors du `log_model`.
+
+## Travail collaboratif (Git)
+
+- `main` reste stable: on n'y pousse jamais directement le travail d'un modèle;
+- une branche par étudiante, nommée d'après son modèle, avec au moins trois commits significatifs (convention `type(portée): message`);
+- intégration par **Pull Request** vers `main`, relue par la binôme avant le merge;
+- `git fetch` puis `git rebase origin/main` pour rester à jour avec `main` avant d'ouvrir sa PR.
