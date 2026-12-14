@@ -22,7 +22,8 @@ customer-churn-mlops/
 │   ├── evaluate.py                         # métriques et graphiques communs (ROC, matrice de confusion)
 │   ├── optimize_random_forest.py           # étudiante A: Optuna + MLflow pour le Random Forest
 │   ├── optimize_logistic_regression.py     # étudiante B: Optuna + MLflow pour la Logistic Regression
-│   └── analyze_logistic_regression.py      # étudiante B: analyse de l'étude LR à partir des runs MLflow
+│   ├── analyze_logistic_regression.py      # étudiante B: analyse de l'étude LR à partir des runs MLflow
+│   └── train_final_model.py                # modèle final: réentraînement, évaluation sur le test, Model Registry
 ├── requirements.txt
 └── README.md
 ```
@@ -97,7 +98,7 @@ conda activate mlflow-env
 python src/optimize_random_forest.py
 ```
 
-L'échantillonneur Optuna (`TPESampler`) et le Random Forest utilisent `random_state = 42`: l'étude est reproductible.
+L'échantillonneur Optuna (`TPESampler`) et le Random Forest utilisent `random_state = 42`: l'étude est reproductible sur une même machine (voir la remarque sur la reproductibilité entre machines dans « Modèle final et Model Registry »).
 
 > Remarque technique: MLflow 3 sauvegarde les modèles scikit-learn au format sécurisé `skops`. Le type interne des arbres (`sklearn.tree._tree.Tree`) doit donc être déclaré explicitement comme sûr (`skops_trusted_types`) lors du `log_model`.
 
@@ -146,6 +147,67 @@ Le script relit les runs de la dernière étude `study_LogisticRegression` avec 
 > - le paramètre `penalty` de `LogisticRegression` a été retiré: la pénalité L2 est appliquée par défaut. `penalty = "l2"` est donc seulement enregistré dans MLflow pour tracer l'espace de recherche de l'énoncé, sans être passé au modèle;
 > - le paramètre `C` est déprécié au profit de `alpha`, son inverse (`alpha = 1 / C`). Le modèle reçoit `alpha = 1 / C`, ce qui donne exactement le même modèle; `C` reste l'hyperparamètre optimisé et enregistré, comme demandé;
 > - le solveur `liblinear` est déprécié (`FutureWarning`) mais toujours fonctionnel: il est conservé car il fait partie de l'espace de recherche imposé, et l'avertissement est filtré.
+
+## Modèle final et Model Registry
+
+### Sélection du meilleur modèle
+
+Le script `src/train_final_model.py` interroge MLflow (`search_runs`) et retient, parmi les child runs des deux études, celui qui a le meilleur F1-score de validation. Aucune valeur n'est codée en dur: les hyperparamètres et le type de modèle sont relus dans le run sélectionné.
+
+| Étude | Meilleur trial | Accuracy | Precision | Recall | F1-score (validation) | ROC-AUC |
+|---|---|---|---|---|---|---|
+| Random Forest | trial_25 | 0,7587 | 0,5309 | 0,7807 | **0,6320** | 0,8376 |
+| Logistic Regression | trial_10 | 0,7495 | 0,5184 | 0,7914 | 0,6265 | 0,8360 |
+
+Le **Random Forest (trial_25)** est retenu: `n_estimators = 163`, `max_depth = 11`, `min_samples_split = 17`, `min_samples_leaf = 5`, `max_features = sqrt`, `class_weight = balanced`.
+
+### Réentraînement, évaluation et enregistrement
+
+Le script:
+1. reconstruit le même `Pipeline` (prétraitement commun + classifieur) avec les hyperparamètres retenus (pour une Logistic Regression, `C` serait converti en `alpha = 1 / C`);
+2. le réentraîne sur **train + validation** (80 % des données, 5 634 clients);
+3. l'évalue sur le **jeu de test** (1 409 clients), jamais utilisé pendant l'optimisation;
+4. enregistre un run `final_model`: hyperparamètres, run d'origine (`source_run_id`), F1 de validation, métriques de test préfixées `test_`, `plots/roc_curve_test.png`, `plots/confusion_matrix_test.png` et le modèle;
+5. enregistre le modèle dans le **Model Registry** avec `mlflow.register_model(model_uri, name)` sous le nom `telco_churn_best_model`.
+
+Résultats sur le jeu de test:
+
+| Accuracy | Precision | Recall | F1-score | ROC-AUC |
+|---|---|---|---|---|
+| 0,7594 | 0,5320 | 0,7781 | **0,6319** | 0,8428 |
+
+Le F1-score de test (0,6319) est quasi identique à celui de validation (0,6320): le modèle généralise bien et l'optimisation n'a pas sur-appris la validation. Le rappel de 0,78 signifie que 78 % des clients qui partent sont détectés.
+
+### Procédure de reproduction
+
+1. Installer l'environnement et placer le CSV dans `data/` (voir plus haut).
+2. Premier terminal, à la racine du dépôt: `conda activate mlflow-env` puis `mlflow ui`.
+3. Second terminal, à la racine du dépôt:
+
+```bash
+conda activate mlflow-env
+python src/optimize_random_forest.py
+python src/optimize_logistic_regression.py
+python src/train_final_model.py
+```
+
+Le dernier script affiche le trial retenu, les métriques de test et la version enregistrée (`telco_churn_best_model`, version 1 au premier lancement; chaque nouveau lancement crée une nouvelle version).
+
+Le modèle se consulte dans l'onglet **Models** de l'interface MLflow et se recharge ainsi:
+
+```python
+import mlflow
+
+mlflow.set_tracking_uri("http://127.0.0.1:5000")
+model = mlflow.sklearn.load_model("models:/telco_churn_best_model/1")
+predictions = model.predict(X_test)
+```
+
+> Remarques techniques (MLflow 3.18):
+> - `register_model` reçoit `model_info.model_uri` renvoyé par `log_model` (forme `models:/m-...`): avec MLflow 3, le modèle n'est plus rangé dans les artéfacts du run, donc une URI `runs:/<run_id>/model` ne convient pas;
+> - comme dans l'étude, le Random Forest est sauvegardé avec `skops_trusted_types = ["sklearn.tree._tree.Tree"]`.
+
+> Reproductibilité entre machines: le `TPESampler` et les modèles sont seedés (`random_state = 42`), ce qui rend chaque étude reproductible sur une même machine. Entre plateformes, de petites différences numériques peuvent orienter TPE vers d'autres essais: sur le PC Windows de l'étudiante B et sur une machine Linux, l'étude Random Forest donne trial_28 (F1 0,6355), contre trial_25 (F1 0,6320) sur le Mac de l'étudiante A. La Logistic Regression donne en revanche exactement les mêmes résultats sur toutes les machines. Le serveur MLflow de référence du projet est celui de l'étudiante A: il contient les deux études, le run `final_model` et la version 1 de `telco_churn_best_model`.
 
 ## Travail collaboratif (Git)
 
